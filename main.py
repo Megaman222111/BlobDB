@@ -40,33 +40,33 @@ class BlobDB:
         self.ledger_store = ledger_store
         self.cache = {}
 
-        file = open(self.filestore, 'ab')
-        file.close()
-        file = open(self.ledger_store, 'ab')
-        file.close()
+        open(self.filestore, 'ab').close()
+        open(self.ledger_store, 'a').close()
+
+        self.data = open(self.filestore, 'r+b')
+        self.ledger = open(self.ledger_store, 'a')
 
         self.__load_index__()
 
+    def __close__(self):
+        self.data.close()
+        self.ledger.close()
+
     def __write_blob__(self, blob):
-        db = open(self.filestore, 'ab')
-        offset = db.tell()
-        db.write(blob.__get_bytes__())
-        db.close()
+        self.data.seek(0, 2)
+        offset = self.data.tell()
+        self.data.write(blob.__get_bytes__())
+        self.data.flush()
 
         return offset, blob.__get_id__(), blob.__get_item_name__()
-    
-    def __read_blob_data__(self, offset, length):
-        db = open(self.filestore, 'rb')
-        db.seek(offset)
-        bytes = db.read(length)
-        db.close()
 
-        return bytes
+    def __read_blob_data__(self, offset, length):
+        self.data.seek(offset)
+        return self.data.read(length)
 
     def __append_entry__(self, op, name, offset, length, id):
-        ledger = open(self.ledger_store, 'a')
-        ledger.write(f"{op} {name} {offset} {length} {id}\n")
-        ledger.close()
+        self.ledger.write(f"{op} {name} {offset} {length} {id}\n")
+        self.ledger.flush()
 
     def __load_index__(self):
         ledger = open(self.ledger_store, 'r')
