@@ -80,11 +80,74 @@ The lower level interface is the content addressed core that the simple methods 
 - `__get_ref__(name) -> id | None` looks up the id a `name` currently points at, or `None`.
 - `__close__()` flushes and releases the file handles (the simple `close()` just calls this).
 
+## Example
+
+here's a quick run through with the simple interface. you open a db, throw some stuff in, change it, delete one, and close it when you're done.
+
+```python
+from main import BlobDB
+
+# this opens the db and makes the two files if they aren't there yet
+db = BlobDB()
+
+# store some bytes under a name
+db.create("name", b"megh")
+db.create("project", b"blobdb")
+
+# read it back
+print(db.read("name"))      # b'megh'
+
+# update just writes a new blob and re-points the name at it
+db.update("name", b"megh mistry")
+print(db.read("name"))      # b'megh mistry'
+
+# drop one
+db.delete("project")
+
+# see what's left
+print(db.list_names())      # ['name']
+
+# close it so everything flushes to disk
+db.close()
+```
+
+after running that, here's what the two files end up looking like.
+
+`address.lgr`, the ledger (ids shortened here so the lines fit):
+
+```
+put 7936fc... 0 4
+ref name 7936fc...
+put 20a3e3... 4 6
+ref project 20a3e3...
+put 3dce1d... 10 11
+ref name 3dce1d...
+unref project
+```
+
+you can read the whole history right off that. "name" got put and then re-pointed to a newer blob when i updated it, and "project" got put and then unref'd when i deleted it.
+
+`data.blob`, just the raw bytes with no separators:
+
+```
+meghblobdbmegh mistry
+```
+
+that's "megh" then "blobdb" then "megh mistry" all jammed together. the only thing that knows where each one starts and stops is the offset and length sitting in the ledger.
+
 ## Status
 
 Working right now: a simple name based CRUD interface, content addressed blobs, stackable trees, refs, dedup, the durable append only ledger that replays on startup, and persistent file handles.
 
 Still planned: integrity checking on read, an on disk index (sorted fixed width `id -> location` plus binary search, which works out nicely since ids are all the same length), reachability based garbage collection and compaction, and batched fsync so writes can go faster under load.
+
+## Author
+
+Made by Megh Mistry.
+
+## License
+
+BlobDB is licensed under the Apache License 2.0. See the LICENSE file in the repo for the full terms.
 
 ## A note on this readme
 
