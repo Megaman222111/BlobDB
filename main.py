@@ -1,44 +1,26 @@
 from hashlib import sha3_256
 
 class Blob:
-    def __init__(self, item_name, bytes):
-        self.item_name = item_name
+    def __init__(self, bytes):
         self.bytes = bytes
         self.length = len(bytes)
-        comb = (str(item_name)+str(bytes)).encode("utf-8")
-        self.id = sha3_256(comb)
-    
-    def __get_item_name__(self):
-        return self.item_name
+        self.id = sha3_256(bytes).hexdigest()
 
     def __get_bytes__(self):
         return self.bytes
-    
+
     def __get_id__(self):
         return self.id
-    
+
     def __get_len__(self):
         return self.length
-    
-    def __refresh__(self):
-        self.item_name
-        self.length = len(self.bytes)
-        comb = (str(self.item_name)+str(self.bytes)).encode("utf-8")
-        self.id = sha3_256(comb)
-    
-    def __update__item_name__(self, item_name):
-        self.item_name = item_name
-        self.__refresh__()
-    
-    def __update_bytes__(self, bytes):
-        self.data = bytes
-        self.__refresh__()
 
 class BlobDB:
     def __init__(self, file_store="data.blob", ledger_store="address.lgr"):
         self.filestore = file_store
         self.ledger_store = ledger_store
         self.cache = {}
+        self.refs = {}
 
         open(self.filestore, 'ab').close()
         open(self.ledger_store, 'a').close()
@@ -58,53 +40,73 @@ class BlobDB:
         self.data.write(blob.__get_bytes__())
         self.data.flush()
 
-        return offset, blob.__get_id__(), blob.__get_item_name__()
+        return offset, blob.__get_len__()
 
     def __read_blob_data__(self, offset, length):
         self.data.seek(offset)
         return self.data.read(length)
 
-    def __append_entry__(self, op, name, offset, length, id):
-        self.ledger.write(f"{op} {name} {offset} {length} {id}\n")
+    def __append_entry__(self, *fields):
+        self.ledger.write(" ".join(str(f) for f in fields) + "\n")
         self.ledger.flush()
 
     def __load_index__(self):
         ledger = open(self.ledger_store, 'r')
 
         for line in ledger:
-            op, name, offset, length, id = line.split()
+            parts = line.split()
 
-            if op == "put":
-                self.cache[name] = (int(offset), int(length), id)
+            if parts[0] == "put":
+                id, offset, length = parts[1], parts[2], parts[3]
+                self.cache[id] = (int(offset), int(length))
 
-            elif op == "delete":
-                self.cache.pop(name, None)
+            elif parts[0] == "ref":
+                name, id = parts[1], parts[2]
+                self.refs[name] = id
 
         ledger.close()
 
-    def __put__(self, name, data):
-        blob = Blob(name, data)
+    def __put_blob__(self, data):
+        blob = Blob(data)
+        id = blob.__get_id__()
 
-        offset, id, item_name = self.__write_blob__(blob)
+        if id in self.cache:
+            return id
 
-        length = blob.__get_len__()
+        offset, length = self.__write_blob__(blob)
+        self.__append_entry__("put", id, offset, length)
+        self.cache[id] = (offset, length)
 
-        self.__append_entry__("put", name, offset, length, id.hexdigest())
+        return id
 
-        self.cache[name] = (offset, length, id.hexdigest())
-
-    def __get__(self, name):
-        if name not in self.cache:
+    def __get_blob__(self, id):
+        if id not in self.cache:
             return None
-        
-        offset, length, id = self.cache[name]
 
+        offset, length = self.cache[id]
         return self.__read_blob_data__(offset, length)
 
-    def __delete__(self, name):
-        if name not in self.cache:
+    def __put_tree__(self, entries):
+        lines = [f"{kind} {name} {child_id}" for (kind, name, child_id) in entries]
+        data = "\n".join(lines).encode("utf-8")
+
+        return self.__put_blob__(data)
+
+    def __get_tree__(self, id):
+        data = self.__get_blob__(id)
+        if data is None:
             return None
-        
-        self.__append_entry__("delete", name, 0, 0, "-")
-        
-        self.cache.pop(name, None)
+
+        entries = []
+        for line in data.decode("utf-8").splitlines():
+            kind, name, child_id = line.split()
+            entries.append((kind, name, child_id))
+
+        return entries
+
+    def __set_ref__(self, name, id):
+        self.__append_entry__("ref", name, id)
+        self.refs[name] = id
+
+    def __get_ref__(self, name):
+        return self.refs.get(name)
