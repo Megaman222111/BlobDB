@@ -85,3 +85,7 @@ The lower level interface is the content addressed core that the simple methods 
 Working right now: a simple name based CRUD interface, content addressed blobs, stackable trees, refs, dedup, the durable append only ledger that replays on startup, and persistent file handles.
 
 Still planned: integrity checking on read, an on disk index (sorted fixed width `id -> location` plus binary search, which works out nicely since ids are all the same length), reachability based garbage collection and compaction, and batched fsync so writes can go faster under load.
+
+## A note on this readme
+
+The code for BlobDB is almost entirely written solely by me. It started as a project I randomly got the idea for one night and just ran with it. I did use Claude to help me write and clean up parts of this readme, but the actual implementation is my own work.
