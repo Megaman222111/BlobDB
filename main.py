@@ -64,6 +64,9 @@ class BlobDB:
                 name, id = parts[1], parts[2]
                 self.refs[name] = id
 
+            elif parts[0] == "unref":
+                self.refs.pop(parts[1], None)
+
         ledger.close()
 
     def __put_blob__(self, data):
@@ -110,3 +113,43 @@ class BlobDB:
 
     def __get_ref__(self, name):
         return self.refs.get(name)
+
+    def create(self, name, data):
+        if self.__get_ref__(name) is not None:
+            return None
+
+        id = self.__put_blob__(data)
+        self.__set_ref__(name, id)
+
+        return id
+
+    def read(self, name):
+        id = self.__get_ref__(name)
+        if id is None:
+            return None
+
+        return self.__get_blob__(id)
+
+    def update(self, name, data):
+        if self.__get_ref__(name) is None:
+            return None
+
+        id = self.__put_blob__(data)
+        self.__set_ref__(name, id)
+
+        return id
+
+    def delete(self, name):
+        if self.__get_ref__(name) is None:
+            return None
+
+        self.__append_entry__("unref", name)
+        self.refs.pop(name, None)
+
+        return name
+
+    def list_names(self):
+        return list(self.refs.keys())
+
+    def close(self):
+        self.__close__()
