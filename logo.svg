@@ -1,0 +1,17 @@
+<svg viewBox="0 0 1040 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="lt ld">
+  <title id="lt">BlobDB</title>
+  <desc id="ld">BlobDB logo: a blue blob mark next to the BlobDB wordmark and the tagline blob-based open-source database.</desc>
+
+  <rect x="0" y="0" width="1040" height="300" rx="16" fill="#ffffff"/>
+
+  <!-- blob mark -->
+  <circle cx="120" cy="188" r="60" fill="#4B3FE6"/>
+  <circle cx="158" cy="120" r="40" fill="#4B3FE6"/>
+  <circle cx="205" cy="92" r="22" fill="#4B3FE6"/>
+
+  <!-- wordmark -->
+  <text x="300" y="182" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="120" font-weight="700" letter-spacing="-2" fill="#0f0f0f">BlobDB</text>
+
+  <!-- tagline -->
+  <text x="306" y="236" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="40" font-weight="400" fill="#1a1a1a">blob-based open-source database</text>
+</svg>

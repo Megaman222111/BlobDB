@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="logo.svg" alt="BlobDB logo" width="560">
+</p>
+
 # BlobDB
 
 BlobDB is a unorganized new database that I am working on to be able to store unstructured information that does not rely on conventional DB structures such as row-based or column-based tables.
