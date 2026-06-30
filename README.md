@@ -2,47 +2,53 @@
 
 BlobDB is a unorganized new database that I am working on to be able to store unstructured information that does not rely on conventional DB structures such as row-based or column-based tables.
 
-Instead, data is stored in "blobs", which are just immutable chunks of bytes. Every blob is identified by the hash of its own content (its `id`), not by a name. This is called content-addressing, and it gives me two things for free: **dedup** (storing the same bytes twice keeps only one copy, since they hash to the same id) and **integrity** (you can always re-hash a blob and check it still matches its id).
+The basic idea is that data gets stored in "blobs", which are really just chunks of bytes that never change once they're written. Instead of giving a blob a name, I identify it by the hash of its own content, which I call its id. This is called content addressing, and it's nice because it gets me a couple of things for free. If you store the same bytes twice they hash to the same id, so they only get stored once (that's dedup), and you can always re-hash a blob and check it still matches its id to know nobody messed with it (that's integrity).
 
-Blobs map to a central **ledger**, which is an append-only log that records where every blob lives in the data file and what name points to what. The ledger is the source of truth. Nothing is ever overwritten, only appended, so the database survives crashes and restarts by replaying the log. On startup the ledger is replayed into an in-memory index for fast O(1) lookups.
+Every blob maps back to a central ledger, which is basically an append only log that keeps track of where each blob lives in the data file and which name points to what. The ledger is the source of truth. I never overwrite anything in it, I only add to the end, so if the program crashes or restarts I can just replay the log and rebuild everything. When the db starts up it reads through the ledger once and builds an in memory index so lookups stay fast.
+
+## Why I think this is useful
+
+I think this kind of thing gets really useful with AI coming out. Because every blob is its own little structure that doesn't really have to touch any of the others, you can have a bunch of custom database structures sitting right next to each other, and an AI can read and interpret them without everything having to follow one strict schema.
+
+Where I think this actually matters is customization. Stuff like web apps and social media could be different for every single user instead of everyone being stuck with the same fixed layout. For example one user's page might have the basic stuff like name and gender, but it could also hold stuff like their astrology sign, etc etc, without anyone needing to go build a whole new social media app for it. The AI can parse this info securely and redo it however it needs to for each user.
 
 ## How it's stored
 
-There are two files:
+There are two files behind it.
 
-- `data.blob`: the raw bytes of every blob, appended one after another.
-- `address.lgr`: the append-only ledger. Two kinds of line:
-  - `put <id> <offset> <length>` says a blob exists at this spot in `data.blob`.
-  - `ref <name> <id>` is a human-readable name pointing at a blob id.
+- `data.blob` is just the raw bytes of every blob, appended one after the other.
+- `address.lgr` is the append only ledger. It has two kinds of line in it:
+  - `put <id> <offset> <length>` means a blob exists at that spot in `data.blob`.
+  - `ref <name> <id>` is a human readable name pointing at a blob id.
 
-In memory I keep two maps, both rebuilt from the ledger on startup:
+And in memory I keep two maps, both rebuilt from the ledger when the db starts:
 
-- `cache: id -> (offset, length)` tells you where to find a blob's bytes.
-- `refs: name -> id` is the named entry points into the data.
+- `cache: id -> (offset, length)` so I know where a blob's bytes actually are.
+- `refs: name -> id` which is the named entry points into the data.
 
 ## Blobs are stackable (trees)
 
-A blob can reference other blobs, which is how BlobDB gets structure without tables. A **tree** is just a normal blob whose content is a list of references, one per line:
+A blob can point at other blobs, and that's how BlobDB gets structure without using tables. A tree is just a normal blob whose content is a list of references, one per line:
 
 ```
 <kind> <name> <child_id>
 ```
 
-where `kind` is either `blob` (a leaf, the actual data) or `tree` (a branch, another tree to descend into). Because a tree is stored as a blob like everything else, it gets its own content id, and changing any child changes every parent id up to the root. This makes it a Merkle structure, where one root id pins the exact state of the whole thing.
+`kind` is either `blob` (a leaf, so the actual data) or `tree` (a branch, so another tree you go down into). Since a tree is stored as a blob like everything else, it gets its own content id too, and if you change any child it changes every parent id all the way up to the root. That makes it a Merkle structure, which is a fancy way of saying one root id basically pins the exact state of the whole thing.
 
-Names live on the references, not on the blobs. So the same blob can appear under different names in different trees, stored only once.
+The names live on the references, not on the blobs themselves. So the same blob can show up under different names in different trees and still only get stored once.
 
 ## Refs
 
-Content ids are unreadable hashes that change whenever content changes, so **refs** give a stable, human name to the current top of a structure. To "update" something you don't overwrite anything. You build a new blob/tree (new id) and re-point the ref. The old content stays immutable until it's garbage collected (a blob is garbage once nothing reachable from a ref points to it).
+Content ids are ugly hashes that change every time the content changes, so refs are how I give a stable human name to the current top of a structure. When you want to "update" something you don't actually overwrite anything. You build a new blob or tree (which gets a new id) and just re-point the ref at it. The old content sticks around, immutable, until it gets garbage collected, which happens once nothing reachable from a ref points at it anymore.
 
-![BlobDB structure: a ref points to a root tree, which references data blobs and a subtree; updating moves the ref to a new root while old content stays immutable](structure.svg)
+![BlobDB structure: a ref points to a root tree, the tree references data blobs and a subtree, and updating just moves the ref to a new root while the old content stays immutable](structure.svg)
 
 ## Interface
 
-There are two ways to talk to the database, both on the `BlobDB` class in `main.py`.
+There are two ways to talk to the db, both on the `BlobDB` class in `main.py`.
 
-The **simple interface** is the everyday one: plain CRUD by a human `name`. It hides the content-addressing entirely, so you never see a hash id, you just create/read/update/delete bytes under a name. Under the hood each name is a ref pointing at the id of the blob holding your data, so `create` stores a blob and points the name at it, `update` stores a new blob and re-points the name, and `delete` drops the name. Open a database, call these, and `close()` when done:
+The simple interface is the one I'd use day to day. It's just plain CRUD by a name, and it hides all the content addressing so you never have to deal with a hash id yourself. You just create, read, update and delete bytes under a name. Behind the scenes each name is a ref pointing at the id of the blob that holds your data, so create stores a blob and points the name at it, update stores a new blob and moves the name over, and delete drops the name. You open a db, call these, and close it when you're done:
 
 ```python
 db = BlobDB()
@@ -53,29 +59,29 @@ db.delete("greeting")
 db.close()
 ```
 
-The **lower-level interface** is the content-addressed core the simple methods are built on. Use it when you want to work with ids directly, build nested **trees**, or manage **refs** yourself. Method names use the project's `__name__` convention to mark them as internals.
+The lower level interface is the content addressed core that the simple methods are built on top of. You'd reach for this when you want to deal with ids directly, build nested trees, or handle refs yourself. These method names use the `__name__` style to flag that they're internals.
 
 ### Simple interface (CRUD by name)
 
-- `create(name, data) -> id | None` stores `data` (bytes) under `name` and returns the new blob's `id`. Returns `None` if `name` already exists, since it won't overwrite. Use `update` for that.
-- `read(name) -> bytes | None` returns the bytes stored under `name`, or `None` if the name doesn't exist.
-- `update(name, data) -> id | None` replaces the data under an existing `name` with new bytes and returns the new `id`. Returns `None` if `name` doesn't exist, so use `create` first.
-- `delete(name) -> name | None` removes `name` (writes an `unref` to the ledger). Returns the name, or `None` if it didn't exist. The underlying blob stays until garbage collection.
-- `list_names() -> list[str]` returns all names currently defined.
-- `close()` flushes and releases the open file handles. Call this when finished.
+- `create(name, data) -> id | None` stores `data` (bytes) under `name` and gives back the new blob's `id`. It returns `None` if `name` already exists, since it won't overwrite. Use `update` for that.
+- `read(name) -> bytes | None` gives back the bytes stored under `name`, or `None` if the name isn't there.
+- `update(name, data) -> id | None` swaps the data under an existing `name` for new bytes and gives back the new `id`. It returns `None` if `name` doesn't exist yet, so use `create` first.
+- `delete(name) -> name | None` removes `name` (it writes an `unref` to the ledger). It gives back the name, or `None` if it wasn't there. The actual blob stays around until garbage collection.
+- `list_names() -> list[str]` gives back all the names currently defined.
+- `close()` flushes and releases the open file handles. Call this when you're finished.
 
-### Lower-level interface (content-addressed)
+### Lower level interface (content addressed)
 
-- `__put_blob__(data) -> id` stores raw bytes and returns the content `id`. Deduplicates automatically: storing identical bytes returns the existing id without writing again.
-- `__get_blob__(id) -> bytes | None` reads a blob's bytes back by `id`, or `None` if no such id is stored.
-- `__put_tree__(entries) -> id` stores a list of `(kind, name, child_id)` references as a tree blob and returns its id. `kind` is `"blob"` or `"tree"`.
-- `__get_tree__(id) -> entries | None` reads a tree blob back into its list of `(kind, name, child_id)` tuples, or `None` if missing.
-- `__set_ref__(name, id)` points a human `name` at a blob `id` (durably, via the ledger). Call again to re-point.
+- `__put_blob__(data) -> id` stores raw bytes and gives back the content `id`. It dedups on its own, so storing identical bytes just returns the existing id without writing again.
+- `__get_blob__(id) -> bytes | None` reads a blob's bytes back by `id`, or `None` if that id isn't stored.
+- `__put_tree__(entries) -> id` stores a list of `(kind, name, child_id)` references as a tree blob and gives back its id. `kind` is `"blob"` or `"tree"`.
+- `__get_tree__(id) -> entries | None` reads a tree blob back into its list of `(kind, name, child_id)` tuples, or `None` if it's missing.
+- `__set_ref__(name, id)` points a human `name` at a blob `id`, durably through the ledger. Call it again to re-point.
 - `__get_ref__(name) -> id | None` looks up the id a `name` currently points at, or `None`.
-- `__close__()` flushes and releases the file handles (the simple `close()` calls this).
+- `__close__()` flushes and releases the file handles (the simple `close()` just calls this).
 
 ## Status
 
-Working: a simple name-based CRUD interface, content-addressed blobs, stackable trees, refs, dedup, durable append-only ledger with replay-on-startup, persistent file handles.
+Working right now: a simple name based CRUD interface, content addressed blobs, stackable trees, refs, dedup, the durable append only ledger that replays on startup, and persistent file handles.
 
-Planned: integrity verification on read, an on-disk index (sorted fixed-width `id -> location` plus binary search, since ids are fixed-width), reachability-based garbage collection / compaction, and batched fsync for higher write throughput.
+Still planned: integrity checking on read, an on disk index (sorted fixed width `id -> location` plus binary search, which works out nicely since ids are all the same length), reachability based garbage collection and compaction, and batched fsync so writes can go faster under load.
